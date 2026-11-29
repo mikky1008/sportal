@@ -21,6 +21,7 @@ import { getDb, type Db } from "./db.server.ts";
 import { audit, type PublicUser, type RequestMeta } from "./auth.server.ts";
 import { ATHLETE_ROLE, COACH_ROLE, isVerifiedCoach } from "./connections.server.ts";
 import { notify } from "./notifications.server.ts";
+import { MINE } from "./scholarships.server.ts";
 import { headlinePositions } from "./rankings.server.ts";
 import { formatHeight } from "../src/lib/athleteProfileRules.ts";
 import { formatResult, skillById, skills as SKILL_LIST } from "../src/lib/skills.ts";
@@ -28,6 +29,7 @@ import { formatResult, skillById, skills as SKILL_LIST } from "../src/lib/skills
 export const DIRECTORY_LIMIT_DEFAULT = 60;
 export const DIRECTORY_LIMIT_MAX = 100;
 export const INQUIRIES_PER_DAY = 25;
+export const INQUIRY_COOLDOWN_DAYS = 30;
 export const NOTE_MAX = 500;
 export const MESSAGE_MAX = 2000;
 export const INQUIRY_MESSAGE_MAX = 1000;
@@ -170,7 +172,7 @@ async function loadDirectory(db: Db, opts: { onlyId?: string; includeHidden?: bo
     SELECT athlete_id, skill, count(*)::int AS n, sum(result)::float8 AS total,
            (count(*) FILTER (WHERE status = 'coach_verified'))::int AS verified
     FROM practice_sessions
-    WHERE status IN ('ai_assessed', 'coach_verified') ${opts.onlyId ? db`AND athlete_id = ${opts.onlyId}` : db``}
+    WHERE status = 'coach_verified' ${opts.onlyId ? db`AND athlete_id = ${opts.onlyId}` : db``}
     GROUP BY athlete_id, skill`;
   const bySkill = new Map<string, SessionAgg[]>();
   for (const r of sessionRows) {
@@ -317,9 +319,10 @@ export async function getAthlete(user: PublicUser, athleteId: string, dbArg?: Db
   let applicant = false;
   if (!own && (user.roles.includes("university_representative") || user.roles.includes("admin"))) {
     const admin = user.roles.includes("admin");
+    // "Theirs" means the same thing as on the scholarships page: posted by this rep, or by anyone at the rep's school.
     const [hit] = await db`
       SELECT 1 FROM scholarship_applications a JOIN scholarships s ON s.id = a.scholarship_id
-      WHERE a.athlete_id = ${athleteId} AND a.status <> 'withdrawn' AND (${admin} OR s.posted_by = ${user.id}) LIMIT 1`;
+      WHERE a.athlete_id = ${athleteId} AND a.status <> 'withdrawn' AND (${admin} OR ${MINE(db, user.id)}) LIMIT 1`;
     applicant = !!hit;
   }
   if (!own && !applicant) await requireVerifiedCoach(db, user);
@@ -437,6 +440,11 @@ export async function sendInquiry(
     await tx`SELECT pg_advisory_xact_lock(hashtext(${`inq:${user.id}:${input.athleteId}`}))`;
     const [open] = await tx`SELECT 1 FROM recruitment_inquiries WHERE coach_id = ${user.id} AND athlete_id = ${input.athleteId} AND status <> 'declined'`;
     if (open) throw new RecruitingError(409, "already_open", "You already have an open inquiry with this athlete.");
+    const [declined] = await tx`
+      SELECT 1 FROM recruitment_inquiries
+      WHERE coach_id = ${user.id} AND athlete_id = ${input.athleteId} AND status = 'declined'
+        AND updated_at > ${new Date(now.getTime() - INQUIRY_COOLDOWN_DAYS * 24 * 60 * 60 * 1000)}`;
+    if (declined) throw new RecruitingError(409, "declined_recently", `This athlete declined or ended your conversation recently. You can reach out again after ${INQUIRY_COOLDOWN_DAYS} days.`);
     const [today] = await tx<{ n: number }[]>`
       SELECT count(*)::int AS n FROM recruitment_inquiries WHERE coach_id = ${user.id} AND created_at > ${new Date(now.getTime() - 24 * 60 * 60 * 1000)}`;
     if ((today?.n ?? 0) >= INQUIRIES_PER_DAY) throw new RecruitingError(429, "rate_limited", "You have sent a lot of inquiries today. Please try again tomorrow.");
@@ -482,6 +490,27 @@ export async function respondToInquiry(
   return toInquiry(row as InquiryRow);
 }
 
+/** The athlete closes a conversation (or an inquiry) for good; the coach can't start another for a while. */
+export async function endConversation(user: PublicUser, inquiryId: string, meta: Partial<RequestMeta> = {}, dbArg?: Db): Promise<InquiryView> {
+  requireAthlete(user);
+  if (!isUuid(inquiryId)) throw notFound();
+  const db = dbArg ?? (await getDb());
+  const now = new Date();
+  const rows = await db<{ coach_id: string }[]>`
+    UPDATE recruitment_inquiries SET status = 'declined', responded_at = COALESCE(responded_at, ${now}), updated_at = ${now}
+    WHERE id = ${inquiryId} AND athlete_id = ${user.id} AND status IN ('awaiting', 'replied', 'accepted') RETURNING coach_id`;
+  const hit = rows[0];
+  if (!hit) {
+    const [exists] = await db`SELECT 1 FROM recruitment_inquiries WHERE id = ${inquiryId} AND athlete_id = ${user.id}`;
+    if (!exists) throw notFound();
+    throw new RecruitingError(409, "already_ended", "This conversation has already ended.");
+  }
+  await audit("recruiting.conversation_ended", { userId: user.id, ...meta, detail: { inquiryId } }, db);
+  await notify(hit.coach_id, { category: "recruitment", title: "Conversation ended", message: `${user.displayName} ended the conversation. You can't message them any more.`, link: "/recruiting?tab=inbox" }, db);
+  const [row] = await db<InquiryRow[]>`${SELECT_INQUIRY(db, user.id)} WHERE i.id = ${inquiryId}`;
+  return toInquiry(row as InquiryRow);
+}
+
 // ---------- conversations ----------
 
 interface ThreadInquiry {
@@ -521,6 +550,9 @@ export async function listMessages(user: PublicUser, inquiryId: string, dbArg?: 
 export async function sendMessage(user: PublicUser, inquiryId: string, rawBody: string, dbArg?: Db): Promise<MessageView> {
   const db = dbArg ?? (await getDb());
   const inq = await loadParticipantInquiry(db, user, inquiryId);
+  // A coach whose verification or school connection has ended can't write to athletes any more.
+  if (user.id === inq.coach_id && !(await isVerifiedCoach(db, user.id)))
+    throw new RecruitingError(403, "coach_not_verified", "Your coach verification is no longer active, so you can't send messages.");
   const body = rawBody.trim();
   if (!body) throw new RecruitingError(400, "validation", "A message cannot be empty.");
   if (body.length > MESSAGE_MAX) throw new RecruitingError(400, "validation", `Messages are limited to ${MESSAGE_MAX} characters.`);

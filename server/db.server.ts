@@ -841,6 +841,16 @@ export const MIGRATIONS: Migration[] = [
       CREATE INDEX scholarship_proposals_coach_idx ON scholarship_proposals (coach_id, status);
     `,
   },
+  {
+    version: 18,
+    name: "report_coach_conduct",
+    sql: `
+      -- An athlete can report a coach's conduct (the reported "content" is the conversation).
+      ALTER TABLE content_reports DROP CONSTRAINT content_reports_type_check;
+      ALTER TABLE content_reports ADD CONSTRAINT content_reports_type_check
+        CHECK (content_type IN ('athlete_profile', 'video', 'photo', 'coach_conduct'));
+    `,
+  },
 ];
 
 const MIGRATION_LOCK_ID = 727_274_001;

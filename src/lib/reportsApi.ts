@@ -3,9 +3,10 @@
 
 import { apiRequest } from "@/auth/authClient";
 
-export type ReportContentType = "athlete_profile" | "video" | "photo";
+export type ReportContentType = "athlete_profile" | "video" | "photo" | "coach_conduct";
 export type ReportReason = "inappropriate" | "impersonation" | "harassment" | "spam" | "false_information" | "other";
 
+// ("coach_conduct" is sent by the Report this coach button; `athleteId` then holds the coach's id)
 export const REPORT_CONTENT_OPTIONS: { value: ReportContentType; label: string; hint: string }[] = [
   { value: "athlete_profile", label: "Profile", hint: "Biography, skills and achievements" },
   { value: "video", label: "Highlight video", hint: "The video link on their profile" },

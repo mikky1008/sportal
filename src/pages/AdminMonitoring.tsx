@@ -42,6 +42,7 @@ const TYPES: { value: ReportContentType; label: string; singular: string; icon: 
   { value: "athlete_profile", label: "Athlete profiles", singular: "Athlete profile", icon: UserRound },
   { value: "video", label: "Videos", singular: "Highlight video", icon: Video },
   { value: "photo", label: "Photos", singular: "Profile photo", icon: ImageIcon },
+  { value: "coach_conduct", label: "Coach conduct", singular: "Coach conduct", icon: UserRound },
 ];
 const TYPE = Object.fromEntries(TYPES.map((t) => [t.value, t])) as Record<ReportContentType, (typeof TYPES)[number]>;
 
@@ -234,9 +235,10 @@ function ActionDialog({ target, busy, onCancel, onConfirm }: {
     target?.type === "video" ? "Mark the highlight video as rejected. The link is kept as evidence."
     : target?.type === "photo" ? "Mark the profile photo as rejected. The image is kept as evidence."
     : "Clear the athlete's biography. What it said stays on this report.";
+  const isCoachReport = target?.type === "coach_conduct";
   const options: { value: ModerationAction; title: string; text: string; danger?: boolean }[] = [
-    { value: "remove_content", title: "Remove the content", text: removeText },
-    { value: "warn_user", title: "Warn the athlete", text: "Send them a notification explaining what was wrong." },
+    ...(isCoachReport ? [] : [{ value: "remove_content" as const, title: "Remove the content", text: removeText }]),
+    { value: "warn_user", title: isCoachReport ? "Warn the coach" : "Warn the athlete", text: "Send them a notification explaining what was wrong." },
     { value: "suspend_account", title: "Suspend the account", text: "Sign them out everywhere and block sign-in until you reactivate them in User Management.", danger: true },
   ];
   return (
@@ -316,6 +318,14 @@ function ReportedContentView({ d }: { d: ReportDetail }) {
       </div>
     );
   }
+  if (c.kind === "coach_conduct") {
+    return (
+      <div className="space-y-2">
+        <p className="whitespace-pre-wrap break-words rounded-xl bg-slate-50 px-3 py-3 text-sm text-slate-800">{c.conversation || "No messages were exchanged."}</p>
+        <p className="text-xs text-slate-500">Reported by an athlete. The conversation as it was when the report was filed (latest messages).</p>
+      </div>
+    );
+  }
   if (c.kind === "photo") {
     return c.dataUrl ? (
       <div className="space-y-2">
@@ -353,7 +363,7 @@ function ReviewSheet({ id, busy, refreshKey, onClose, onInvestigate, onDismiss, 
 
   const d = detail && detail.id === id ? detail : null;
   const open = d && (d.status === "pending" || d.status === "investigating");
-  const changed = d && d.snapshot !== null && d.content.kind !== "photo" && d.snapshot !== (d.content.kind === "video" ? d.content.url ?? "" : d.content.bio);
+  const changed = d && d.snapshot !== null && d.content.kind !== "photo" && d.content.kind !== "coach_conduct" && d.snapshot !== (d.content.kind === "video" ? d.content.url ?? "" : d.content.bio);
   const Icon = d ? TYPE[d.contentType].icon : Flag;
 
   return (

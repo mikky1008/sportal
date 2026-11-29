@@ -1,5 +1,7 @@
 // Content reports and their moderation.
 //
+//  - A student-athlete can also report a coach they have an inquiry with ("coach_conduct"; `athleteId` then holds
+//    the coach's id and the snapshot is the recent conversation). remove_content doesn't apply to those.
 //  - Any signed-in user (not the administrator) can report an athlete's profile, highlight video or
 //    profile photo: fileReport. The content has to exist, you can't report yourself, you can't file
 //    the same open report twice, and there is a daily limit.
@@ -21,7 +23,7 @@ import { ConnectionError, PAGE_DEFAULT, PAGE_MAX } from "./connections.server.ts
 import { notify } from "./notifications.server.ts";
 import { requireAdmin } from "./admin.server.ts";
 
-export const CONTENT_TYPES = ["athlete_profile", "video", "photo"] as const;
+export const CONTENT_TYPES = ["athlete_profile", "video", "photo", "coach_conduct"] as const;
 export type ContentType = (typeof CONTENT_TYPES)[number];
 export const REASONS = ["inappropriate", "impersonation", "harassment", "spam", "false_information", "other"] as const;
 export type Reason = (typeof REASONS)[number];
@@ -66,6 +68,24 @@ export async function fileReport(
   if (athleteId === actor.id) throw bad("You can't report your own profile.");
 
   const db = await getDb();
+  let snapshot: string | null = null;
+  if (contentType === "coach_conduct") {
+    // Only an athlete who has (or had) an inquiry with that coach can report them, and the conversation is kept as evidence.
+    if (!actor.roles.includes("student_athlete")) throw new ConnectionError(403, "not_allowed", "Only student-athletes can report a coach.");
+    const [inq] = await db<{ id: string }[]>`
+      SELECT i.id FROM recruitment_inquiries i
+      WHERE i.coach_id = ${athleteId} AND i.athlete_id = ${actor.id} ORDER BY i.created_at DESC LIMIT 1`;
+    if (!inq) throw new ConnectionError(404, "coach_not_found", "You can only report a coach who has contacted you.");
+    const msgs = await db<{ sender_id: string; body: string }[]>`
+      SELECT sender_id, body FROM (
+        SELECT sender_id, body, created_at FROM coach_messages WHERE coach_id = ${athleteId} AND athlete_id = ${actor.id} ORDER BY created_at DESC LIMIT 8
+      ) m ORDER BY created_at`;
+    const [first] = await db<{ message: string }[]>`SELECT message FROM recruitment_inquiries WHERE id = ${inq.id}`;
+    const lines = [`Inquiry: ${first?.message ?? ""}`, ...msgs.map((m) => `${m.sender_id === actor.id ? "Athlete" : "Coach"}: ${m.body}`)];
+    snapshot = lines.join("\n").slice(0, 1000);
+    const [coach] = await db<{ id: string }[]>`SELECT id FROM users WHERE id = ${athleteId} AND deleted_at IS NULL`;
+    if (!coach) throw new ConnectionError(404, "coach_not_found", "That coach could not be found.");
+  } else {
   // Only a real, active student-athlete can be reported (never the administrator or any other role).
   const [target] = await db<{ id: string }[]>`
     SELECT u.id FROM users u
@@ -75,7 +95,6 @@ export async function fileReport(
   if (!target) throw new ConnectionError(404, "athlete_not_found", "That athlete could not be found.");
 
   // What exactly is being reported must exist, and we keep the reported text as evidence.
-  let snapshot: string | null = null;
   if (contentType === "athlete_profile") {
     const [p] = await db<{ bio: string }[]>`SELECT bio FROM athlete_profiles WHERE user_id = ${athleteId}`;
     snapshot = p?.bio ? p.bio.slice(0, 1000) : null;
@@ -86,6 +105,7 @@ export async function fileReport(
   } else {
     const [x] = await db<{ has: boolean }[]>`SELECT (photo_data IS NOT NULL) AS has FROM athlete_extras WHERE user_id = ${athleteId}`;
     if (!x?.has) throw new ConnectionError(409, "no_content", "This athlete hasn't set a profile photo.");
+  }
   }
 
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -122,7 +142,8 @@ export interface ReportSummary {
 export type ReportContent =
   | { kind: "athlete_profile"; bio: string; sport: string; position: string; school: string }
   | { kind: "video"; url: string | null; status: string | null }
-  | { kind: "photo"; dataUrl: string | null; status: string | null };
+  | { kind: "photo"; dataUrl: string | null; status: string | null }
+  | { kind: "coach_conduct"; conversation: string };
 
 export interface ReportDetail extends ReportSummary {
   snapshot: string | null;
@@ -225,6 +246,8 @@ export async function getReport(actor: Pick<PublicUser, "roles">, id: string): P
   const content: ReportContent =
     row.content_type === "video"
       ? { kind: "video", url: cur?.video_url ?? null, status: cur?.video_status ?? null }
+      : row.content_type === "coach_conduct"
+        ? { kind: "coach_conduct", conversation: more?.snapshot ?? "" }
       : row.content_type === "photo"
         ? { kind: "photo", dataUrl: cur?.photo_data && cur.photo_data.length <= 400_000 && PHOTO_OK.test(cur.photo_data) ? cur.photo_data : null, status: cur?.photo_status ?? null }
         : { kind: "athlete_profile", bio: cur?.bio ?? "", sport: cur?.sport ?? "", position: cur?.position ?? "", school: cur?.school ?? "" };
@@ -326,7 +349,9 @@ export async function resolveReport(
     const target = r.target_user_id;
 
     if (actions.includes("remove_content")) {
-      if (r.content_type === "video") {
+      if (r.content_type === "coach_conduct") {
+        throw bad("There is no content to remove in a coach report. Warn or suspend instead.", { actions: "Remove content doesn't apply to a coach report." });
+      } else if (r.content_type === "video") {
         const rows = await tx`UPDATE athlete_extras SET video_status = 'rejected', updated_at = ${ts} WHERE user_id = ${target} AND video_url IS NOT NULL RETURNING user_id`;
         effects.push(rows.length ? "Video marked as rejected" : "The video was already removed");
       } else if (r.content_type === "photo") {
@@ -338,7 +363,7 @@ export async function resolveReport(
       }
     }
     if (actions.includes("warn_user")) {
-      await notify(target, { category: "system", title: "A report about your profile was reviewed", message }, tx);
+      await notify(target, { category: "system", title: r.content_type === "coach_conduct" ? "A report about your conduct was reviewed" : "A report about your profile was reviewed", message }, tx);
       effects.push("Athlete warned");
     }
     if (actions.includes("suspend_account")) {

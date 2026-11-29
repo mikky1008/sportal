@@ -108,7 +108,7 @@ export function InquiryRow({ inquiry, title, subtitle, onClick, actions }: {
   );
 }
 
-export function ThreadView({ inquiry, title, subtitle, messages, side, onBack, onSend }: {
+export function ThreadView({ inquiry, title, subtitle, messages, side, onBack, onSend, onEnd, onReport }: {
   inquiry: Inquiry;
   title: string;
   subtitle: string;
@@ -116,6 +116,10 @@ export function ThreadView({ inquiry, title, subtitle, messages, side, onBack, o
   side: "recruiter" | "athlete";
   onBack: () => void;
   onSend: (body: string) => void;
+  /** athlete only: close the conversation for good */
+  onEnd?: () => void;
+  /** athlete only: report the coach to the administrators */
+  onReport?: () => void;
 }) {
   const [draft, setDraft] = useState("");
   const locked = inquiry.status !== "Accepted";
@@ -129,6 +133,15 @@ export function ThreadView({ inquiry, title, subtitle, messages, side, onBack, o
         </div>
         <Pill tone={inquiryTone(inquiry.status)}>{inquiry.status}</Pill>
       </div>
+      {(onEnd || onReport) && (
+        <div className="flex flex-wrap gap-2">
+          {onEnd && inquiry.status !== "Declined" && (
+            <button type="button" onClick={() => { if (window.confirm("End this conversation? The coach won't be able to message you, and can't contact you again for 30 days.")) onEnd(); }}
+              className={cn(btn.secondary, "px-3 py-1.5 text-xs")}>End conversation</button>
+          )}
+          {onReport && <button type="button" onClick={onReport} className={cn(btn.secondary, "px-3 py-1.5 text-xs")}>Report this coach</button>}
+        </div>
+      )}
       <div className="flex flex-col gap-3">
         {messages.length ? messages.map((m) => (
           <div key={m.id} className={cn("max-w-[85%] rounded-2xl px-4 py-2.5 text-sm", m.from === side ? "ml-auto bg-primary text-primary-foreground" : "bg-muted")}>
@@ -143,7 +156,7 @@ export function ThreadView({ inquiry, title, subtitle, messages, side, onBack, o
         <p className="rounded-xl bg-muted p-3 text-xs text-muted-foreground">
           {inquiry.status === "Pending"
             ? "Messaging is locked while the inquiry is pending — the athlete has not accepted yet."
-            : "Messaging is locked because the athlete declined this inquiry."}
+            : "Messaging is locked because the athlete declined or ended this conversation."}
           {" "}Only accepted inquiries open a conversation.
         </p>
       ) : (

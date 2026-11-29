@@ -112,7 +112,7 @@ function clean(input: ScholarshipInput, unchangedDeadline?: string): Scholarship
  * am an active representative of the school it was posted for (any rep of the school can manage it, so it is
  * never orphaned when the rep who posted it leaves). Alias `s` = the scholarships row.
  */
-const MINE = (db: Db, userId: string) => db`(
+export const MINE = (db: Db, userId: string) => db`(
   (s.posted_by IS NOT NULL AND s.posted_by = ${userId})
   OR EXISTS (
     SELECT 1 FROM university_representative_profiles me

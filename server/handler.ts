@@ -175,6 +175,7 @@
 //   POST /api/recruiting/inquiries                  verified coach { athleteId, organization, message } -> 201 { ok, inquiry }
 //                                                    409 already_open | showcase_hidden, 429 rate_limited
 //   POST /api/recruiting/inquiries/:id/respond      the athlete { decision: "accepted" | "declined" } -> { ok, inquiry }   409 already_answered
+//   POST /api/recruiting/inquiries/:id/end          the athlete -> { ok, inquiry }   closes the conversation (coach can re-inquire after 30 days)
 //   GET  /api/recruiting/inquiries/:id/messages     the two people in it -> { ok, items }   marks the other side's messages read
 //   POST /api/recruiting/inquiries/:id/messages     the two people in it { body <= 2000 } -> 201 { ok, message }   409 not_accepted until the athlete accepts
 //
@@ -297,6 +298,7 @@ import {
 import {
   DIRECTORY_LIMIT_DEFAULT,
   DIRECTORY_LIMIT_MAX,
+  endConversation,
   getAthlete,
   listAthletes,
   listInquiries,
@@ -1371,10 +1373,11 @@ async function handleRecruiting(req: Request, path: string): Promise<Response | 
   const noteRoute = /^\/api\/recruiting\/watchlist\/([^/]+)\/note$/.exec(path);
   const respondRoute = /^\/api\/recruiting\/inquiries\/([^/]+)\/respond$/.exec(path);
   const messagesRoute = /^\/api\/recruiting\/inquiries\/([^/]+)\/messages$/.exec(path);
+  const endRoute = /^\/api\/recruiting\/inquiries\/([^/]+)\/end$/.exec(path);
   const known =
     (m === "GET" && (path === "/api/recruiting/athletes" || !!athleteOne || path === "/api/recruiting/watchlist" || path === "/api/recruiting/inquiries" || !!messagesRoute)) ||
     (m === "PUT" && !!noteRoute) ||
-    (m === "POST" && (path === "/api/recruiting/inquiries" || !!respondRoute || !!messagesRoute));
+    (m === "POST" && (path === "/api/recruiting/inquiries" || !!respondRoute || !!endRoute || !!messagesRoute));
   if (!known) return null;
 
   const user = await getUserBySessionToken(bearer(req));
@@ -1415,6 +1418,7 @@ async function handleRecruiting(req: Request, path: string): Promise<Response | 
       if (!parsed.success) return bad("Send { athleteId, organization, message }.");
       return send(req, 201, { ok: true, inquiry: await sendInquiry(user, parsed.data, meta) });
     }
+    if (endRoute) return send(req, 200, { ok: true, inquiry: await endConversation(user, endRoute[1] ?? "", meta) });
     if (respondRoute) {
       const parsed = z.object({ decision: z.enum(["accepted", "declined"]) }).safeParse(await readJson(req));
       if (!parsed.success) return bad('Send { decision: "accepted" | "declined" }.');

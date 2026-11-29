@@ -127,6 +127,9 @@ export const answerInquiry = async (id: string, decision: "Accepted" | "Declined
     (d) => toInquiry(d.inquiry),
   );
 
+export const endInquiry = async (id: string): Promise<ApiResult<InquiryItem>> =>
+  mapResult(await apiRequest<{ inquiry: RawInquiry }>(`/api/recruiting/inquiries/${encodeURIComponent(id)}/end`, { method: "POST", body: {} }), (d) => toInquiry(d.inquiry));
+
 export const fetchMessages = async (inquiryId: string): Promise<ApiResult<ThreadMessage[]>> =>
   mapResult(await apiRequest<{ items: RawMessage[] }>(`/api/recruiting/inquiries/${encodeURIComponent(inquiryId)}/messages`), (d) => d.items.map(toMessage));
 

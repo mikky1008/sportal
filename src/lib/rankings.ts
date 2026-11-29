@@ -1,8 +1,8 @@
 // Rankings are computed from athletes' recorded sessions — nothing here is a fixed table.
 //
 // Rules (kept in one place so the page, dashboard and recruiting views always agree):
-//  - Only sessions that are Coach-Verified or AI-Assessed count. Self-Reported and Pending Review
-//    sessions are left out: they are unverified, or the AI itself flagged them for a coach.
+//  - Only Coach-Verified sessions count. AI-Assessed, Self-Reported and Pending Review sessions are left out:
+//    none of them has been confirmed by a coach.
 //  - An athlete needs at least MIN_COUNTED_SESSIONS counted sessions for a metric to be ranked.
 //  - An athlete's value is the average of their counted results for that metric.
 //  - Positions are computed inside whatever filters are active ("#2 in Misamis Oriental"),
@@ -20,7 +20,9 @@ import type {
 } from "@/types";
 
 export const MIN_COUNTED_SESSIONS = 3;
-export const COUNTED_STATUSES: SessionStatus[] = ["Coach-Verified", "AI-Assessed"];
+// Only coach-verified sessions count. AI-Assessed ones can be submitted by anyone straight to the API, so they
+// stay on the athlete's own page but never move a ranking or a Discovery score.
+export const COUNTED_STATUSES: SessionStatus[] = ["Coach-Verified"];
 
 export const SPORT_METRICS: Record<string, string[]> = {
   Basketball: ["Shooting Accuracy", "Overall Performance", "Consistency"],

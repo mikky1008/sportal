@@ -4,7 +4,8 @@
 //
 // The rules are the SAME functions the Rankings page used while it ran on sample data
 // (src/lib/rankings.ts), so nothing about how a position is worked out has changed:
-//  - only AI-Assessed and Coach-Verified sessions count (Self-Reported / Pending Review never do);
+//  - only Coach-Verified sessions count (AI-Assessed, Self-Reported and Pending Review never do: the AI
+//    result can be posted by the client, so only a coach's verification makes it trustworthy);
 //  - a metric needs at least MIN_COUNTED_SESSIONS counted sessions before an athlete is ranked;
 //  - an athlete's value is the average of their counted results, ties share a position;
 //  - rankings never mix sports, and positions are worked out inside the active filters.
@@ -14,7 +15,7 @@
 // schools and places only, never emails.
 //
 // Volleyball (spiking, serving) and Track & Field (100m sprint) have no AI analysis, so their results
-// are entered by hand and only count once a coach has verified them; Basketball also counts AI-Assessed.
+// are entered by hand; every sport only counts once a coach has verified the session.
 // Rankings are recomputed on every request, which is fine for a prototype-sized pool.
 
 import { getDb, type Db } from "./db.server.ts";
@@ -49,9 +50,8 @@ export class RankingError extends Error {
   }
 }
 
-const COUNTED_DB = ["ai_assessed", "coach_verified"] as const;
+const COUNTED_DB = ["coach_verified"] as const;
 const LABEL: Record<(typeof COUNTED_DB)[number], SessionStatus> = {
-  ai_assessed: "AI-Assessed",
   coach_verified: "Coach-Verified",
 };
 
@@ -88,7 +88,7 @@ async function loadCandidates(db: Db, viewerId: string): Promise<RankingCandidat
   const sessions = await db<SessionRow[]>`
     SELECT athlete_id, skill, result::float8 AS result, consistency::float8 AS consistency, status
     FROM practice_sessions
-    WHERE status IN ('ai_assessed', 'coach_verified')`;
+    WHERE status = 'coach_verified'`;
   const byAthlete = new Map<string, SessionRow[]>();
   for (const s of sessions) {
     const list = byAthlete.get(s.athlete_id);
@@ -260,7 +260,7 @@ export async function standingFor(db: Db, athleteIds: string[], viewerId: string
     SELECT athlete_id, skill, count(*)::int AS n, sum(result)::float8 AS total,
            count(consistency)::int AS cn, COALESCE(sum(consistency), 0)::float8 AS ctotal
     FROM practice_sessions
-    WHERE status IN ('ai_assessed', 'coach_verified') AND athlete_id = ANY(${athleteIds}::text[])
+    WHERE status = 'coach_verified' AND athlete_id = ANY(${athleteIds}::text[])
     GROUP BY athlete_id, skill`;
   const acc = new Map<string, { pn: number; pt: number; cn: number; ct: number }>();
   for (const r of rows) {

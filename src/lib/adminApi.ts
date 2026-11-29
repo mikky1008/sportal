@@ -152,7 +152,7 @@ export const reactivateUser = (id: string) =>
 // ---- Platform Monitoring (server/monitoring.server.ts, server/reports.server.ts) ----
 export type ActivityCategory = "signins" | "security" | "accounts" | "administration" | "platform" | "moderation";
 export type ReportStatus = "pending" | "investigating" | "resolved" | "dismissed";
-export type ReportContentType = "athlete_profile" | "video" | "photo";
+export type ReportContentType = "athlete_profile" | "video" | "photo" | "coach_conduct";
 export type ReportReason = "inappropriate" | "impersonation" | "harassment" | "spam" | "false_information" | "other";
 export type ModerationAction = "remove_content" | "warn_user" | "suspend_account";
 
@@ -184,7 +184,8 @@ export interface ReportSummary {
 export type ReportContent =
   | { kind: "athlete_profile"; bio: string; sport: string; position: string; school: string }
   | { kind: "video"; url: string | null; status: string | null }
-  | { kind: "photo"; dataUrl: string | null; status: string | null };
+  | { kind: "photo"; dataUrl: string | null; status: string | null }
+  | { kind: "coach_conduct"; conversation: string };
 
 export interface ReportDetail extends ReportSummary {
   snapshot: string | null;

@@ -314,6 +314,8 @@ export async function applyReview(
         WHERE coach_id = ${input.coachId} AND status IN ('pending', 'accepted')
         RETURNING athlete_id`;
       endedAthletes = ended.map((r) => r.athlete_id);
+      // Open recruiting inquiries and conversations close too, so no message can be sent or answered.
+      await tx`UPDATE recruitment_inquiries SET status = 'declined', updated_at = ${ts} WHERE coach_id = ${input.coachId} AND status IN ('awaiting', 'replied', 'accepted')`;
     }
   });
   for (const athleteId of endedAthletes)

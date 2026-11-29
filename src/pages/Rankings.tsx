@@ -226,7 +226,7 @@ function Rankings() {
           {notEnoughSessions > 0 && (
             <p className="mt-4 text-xs text-muted-foreground">
               {notEnoughSessions} {notEnoughSessions === 1 ? "athlete isn't" : "athletes aren't"}{" "}
-              shown yet — a ranking needs at least {MIN_COUNTED_SESSIONS} AI-assessed or
+              shown yet — a ranking needs at least {MIN_COUNTED_SESSIONS}
               coach-verified sessions for this metric.
             </p>
           )}
@@ -250,7 +250,7 @@ function Rankings() {
             <Card>
               <p className="text-sm text-muted-foreground">
                 You're not ranked yet for {m}: you have {me.counted} of the {MIN_COUNTED_SESSIONS}{" "}
-                counted sessions needed. Self-reported and pending-review sessions don't count.
+                counted sessions needed. Only coach-verified sessions count.
               </p>
             </Card>
           ) : isAthlete && load.kind === "ready" ? (

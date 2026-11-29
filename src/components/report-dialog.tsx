@@ -7,16 +7,17 @@ import { REPORT_CONTENT_OPTIONS, REPORT_REASON_OPTIONS, submitReport, type Repor
 import { cn } from "@/lib/utils";
 
 /** "Report this profile": tells the Sportal administrators about a profile, video or photo that breaks the rules. */
-export function ReportDialog({ athlete, onClose }: { athlete: { id: string; name: string } | null; onClose: () => void }) {
-  const [contentType, setContentType] = useState<ReportContentType>("athlete_profile");
+export function ReportDialog({ athlete, onClose, kind = "athlete" }: { athlete: { id: string; name: string } | null; onClose: () => void; kind?: "athlete" | "coach" }) {
+  const coach = kind === "coach";
+  const [contentType, setContentType] = useState<ReportContentType>(coach ? "coach_conduct" : "athlete_profile");
   const [reason, setReason] = useState<ReportReason | "">("");
   const [details, setDetails] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setContentType("athlete_profile"); setReason(""); setDetails(""); setError(null); setLoading(false);
-  }, [athlete?.id]);
+    setContentType(coach ? "coach_conduct" : "athlete_profile"); setReason(""); setDetails(""); setError(null); setLoading(false);
+  }, [athlete?.id, coach]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -36,10 +37,10 @@ export function ReportDialog({ athlete, onClose }: { athlete: { id: string; name
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Report {athlete?.name}</DialogTitle>
-          <DialogDescription>Tell us what's wrong. Reports are private: the athlete is not told who sent it.</DialogDescription>
+          <DialogDescription>Tell us what's wrong. Reports are private: {coach ? "the coach" : "the athlete"} is not told who sent it.</DialogDescription>
         </DialogHeader>
         <form onSubmit={(e) => void onSubmit(e)} noValidate className="flex flex-col gap-4">
-          <fieldset>
+          {!coach && <fieldset>
             <legend className="mb-1.5 text-sm font-semibold">What are you reporting?</legend>
             <div className="grid gap-2">
               {REPORT_CONTENT_OPTIONS.map((o) => (
@@ -49,7 +50,7 @@ export function ReportDialog({ athlete, onClose }: { athlete: { id: string; name
                 </label>
               ))}
             </div>
-          </fieldset>
+          </fieldset>}
 
           <div>
             <label htmlFor="report-reason" className="mb-1.5 block text-sm font-semibold">Reason</label>

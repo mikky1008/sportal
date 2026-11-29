@@ -184,6 +184,8 @@ export async function setCoachAffiliation(
         WHERE coach_id = ${coachId} AND status IN ('pending', 'accepted')
         RETURNING athlete_id`;
       endedAthletes = ended.map((r) => r.athlete_id);
+      // Open recruiting inquiries and conversations close too, so no message can be sent or answered.
+      await tx`UPDATE recruitment_inquiries SET status = 'declined', updated_at = ${ts} WHERE coach_id = ${coachId} AND status IN ('awaiting', 'replied', 'accepted')`;
     } else {
       if (cur.status !== "removed") throw new RepDashboardError(409, "not_removed", "This coach's affiliation wasn't removed, so there is nothing to restore.");
       if (!cur.is_active) throw new RepDashboardError(409, "account_suspended", "This coach's account is suspended, so the affiliation can't be restored.");

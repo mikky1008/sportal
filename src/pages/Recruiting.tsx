@@ -6,9 +6,10 @@ import { useAuth } from "@/auth/AuthContext";
 import { Page } from "@/components/Page";
 import { CoachLayout } from "@/layouts/CoachLayout";
 import { Card, PageHeader, Select, btn } from "@/components/common";
+import { ReportDialog } from "@/components/report-dialog";
 import { AthleteCard, InquiryRow, ThreadView, WatchNote } from "@/components/recruiting";
 import {
-  answerInquiry, fetchDirectory, fetchInquiries, fetchMessages, fetchWatchlist, postMessage, saveNote, setWatched,
+  answerInquiry, endInquiry, fetchDirectory, fetchInquiries, fetchMessages, fetchWatchlist, postMessage, saveNote, setWatched,
   type DirectoryFilters, type DirectoryPage, type InquiryItem,
 } from "@/lib/recruitingApi";
 import type { DirectoryAthlete, ThreadMessage } from "@/types";
@@ -150,6 +151,14 @@ function Recruiting() {
     void inquiries.refresh();
   };
 
+  const [reportCoach, setReportCoach] = useState<{ id: string; name: string } | null>(null);
+  const end = async (id: string) => {
+    const r = await endInquiry(id);
+    if (!r.ok) toast.error(message(r, "Could not end the conversation."));
+    else { toast.success("Conversation ended"); setThreadPick(null); }
+    void inquiries.refresh();
+  };
+
   const pickTab = (t: Tab) => { setTab(t); setThreadPick(undefined); };
 
   if (!isCoach && !isAthlete) {
@@ -172,11 +181,14 @@ function Recruiting() {
       messages={thread.messages}
       onBack={() => setThreadPick(null)}
       onSend={(body) => void thread.send(body)}
+      onEnd={isAthlete ? () => void end(openInquiry.id) : undefined}
+      onReport={isAthlete ? () => setReportCoach({ id: openInquiry.recruiterId, name: openInquiry.recruiterName }) : undefined}
     />
   );
 
   return (
     <div className="flex flex-col gap-6">
+      <ReportDialog athlete={reportCoach} kind="coach" onClose={() => setReportCoach(null)} />
       <PageHeader
         title={isCoach && tab === "messages" ? "Messages" : "Recruiting"}
         subtitle={isCoach && tab === "messages" ? "Conversations with athletes who accepted your inquiry." : isCoach ? "Search athlete showcases, build a watchlist and send recruitment inquiries." : "Coaches who found your showcase. You decide who can start a conversation."}

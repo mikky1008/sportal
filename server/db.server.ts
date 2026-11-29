@@ -802,6 +802,45 @@ export const MIGRATIONS: Migration[] = [
       DELETE FROM permissions WHERE name = 'coaches:review';
     `,
   },
+  {
+    version: 17,
+    name: "scholarship_proposals",
+    sql: `
+      -- A coach scouts a student and proposes a scholarship; the school's representative approves or declines;
+      -- once approved the coach sends it to the athlete as a personal invitation.
+      CREATE TABLE scholarship_proposals (
+        id             TEXT PRIMARY KEY,
+        coach_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        athlete_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        school_key     TEXT NOT NULL,
+        university     TEXT NOT NULL,
+        scholarship_id TEXT REFERENCES scholarships(id) ON DELETE SET NULL,
+        name           TEXT NOT NULL,
+        sport          TEXT NOT NULL,
+        coverage       TEXT NOT NULL DEFAULT '',
+        details        TEXT NOT NULL DEFAULT '',
+        reason         TEXT NOT NULL,
+        status         TEXT NOT NULL DEFAULT 'pending',
+        decided_by     TEXT REFERENCES users(id) ON DELETE SET NULL,
+        decided_at     TIMESTAMPTZ,
+        decision_note  TEXT NOT NULL DEFAULT '',
+        coach_message  TEXT NOT NULL DEFAULT '',
+        sent_at        TIMESTAMPTZ,
+        responded_at   TIMESTAMPTZ,
+        expires_at     TIMESTAMPTZ NOT NULL,
+        created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+        CONSTRAINT scholarship_proposals_status_check CHECK (status IN
+          ('pending', 'approved', 'declined', 'sent', 'accepted', 'athlete_declined', 'cancelled', 'expired'))
+      );
+      -- One live proposal per coach and athlete at a time.
+      CREATE UNIQUE INDEX scholarship_proposals_live_key ON scholarship_proposals (coach_id, athlete_id)
+        WHERE status IN ('pending', 'approved', 'sent');
+      CREATE INDEX scholarship_proposals_school_idx ON scholarship_proposals (school_key, status);
+      CREATE INDEX scholarship_proposals_athlete_idx ON scholarship_proposals (athlete_id, status);
+      CREATE INDEX scholarship_proposals_coach_idx ON scholarship_proposals (coach_id, status);
+    `,
+  },
 ];
 
 const MIGRATION_LOCK_ID = 727_274_001;

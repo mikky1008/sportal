@@ -1,6 +1,6 @@
 import { useLocation } from "react-router-dom";
 import {
-  LayoutDashboard, User, Activity, Trophy, GraduationCap, UserSearch, Bell, Settings, Plus, ClipboardList, Users, UserCheck, Megaphone,
+  LayoutDashboard, User, Activity, Trophy, GraduationCap, UserSearch, Bell, Settings, Plus, ClipboardList, Users, UserCheck, Megaphone, FileCheck,
 } from "lucide-react";
 import { Link } from "@/router-compat";
 import { useAuth } from "@/auth/AuthContext";
@@ -30,6 +30,7 @@ export const repNav = [
   { to: "/rep/requests", label: "Coach Requests", icon: UserCheck },
   { to: "/rep/athletes", label: "My Athletes", icon: Trophy },
   { to: "/scholarships", label: "Scholarships", icon: GraduationCap },
+  { to: "/rep/proposals", label: "Proposals", icon: FileCheck },
   { to: "/rep/messages", label: "Messages", icon: Megaphone },
 ] as const;
 

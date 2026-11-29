@@ -234,6 +234,7 @@ import {
   SCHOLARSHIP_PAGE_DEFAULT,
   SCHOLARSHIP_PAGE_MAX,
 } from "./scholarships.server.ts";
+import { cancelProposal, createProposal, decideProposal, listCoachProposals, listInvitations, listRepProposals, liveProposalFor, respondToInvitation, sendProposal, type ProposalStatus } from "./scholarship-proposals.server.ts";
 import {
   listNotifications,
   markAllRead,
@@ -938,6 +939,77 @@ async function handleScholarships(req: Request, path: string): Promise<Response 
   }
 }
 
+/**
+ * Scholarship proposals (coach proposes, representative decides, coach sends, athlete answers).
+ * Returns null when the path is not one of these routes.
+ *   POST /api/scholarship-proposals                     coach { athleteId, scholarshipId? | name, sport, coverage?, details?, reason } -> 201 { ok, proposal }
+ *   GET  /api/scholarship-proposals/mine                coach -> { ok, items }
+ *   GET  /api/scholarship-proposals/athlete/:athleteId  coach -> { ok, proposal | null }   the live proposal for that athlete
+ *   POST /api/scholarship-proposals/:id/cancel          coach -> { ok, status }
+ *   POST /api/scholarship-proposals/:id/send            coach { message? } -> { ok, proposal }   only after the school approved it
+ *   GET  /api/rep/scholarship-proposals                 school representative ?status -> { ok, items, counts }
+ *   POST /api/rep/scholarship-proposals/:id/decision    school representative { decision: "approve" | "decline", note?, coverage? } -> { ok, proposal }
+ *   GET  /api/athletes/me/invitations                   athlete -> { ok, items }
+ *   POST /api/athletes/me/invitations/:id/respond       athlete { decision: "accept" | "decline" } -> { ok, status, applied }
+ */
+async function handleProposals(req: Request, path: string): Promise<Response | null> {
+  const create = req.method === "POST" && path === "/api/scholarship-proposals";
+  const mine = req.method === "GET" && path === "/api/scholarship-proposals/mine";
+  const forAthlete = req.method === "GET" ? /^\/api\/scholarship-proposals\/athlete\/([^/]+)$/.exec(path) : null;
+  const act = req.method === "POST" ? /^\/api\/scholarship-proposals\/([^/]+)\/(cancel|send)$/.exec(path) : null;
+  const repList = req.method === "GET" && path === "/api/rep/scholarship-proposals";
+  const decide = req.method === "POST" ? /^\/api\/rep\/scholarship-proposals\/([^/]+)\/decision$/.exec(path) : null;
+  const invites = req.method === "GET" && path === "/api/athletes/me/invitations";
+  const respond = req.method === "POST" ? /^\/api\/athletes\/me\/invitations\/([^/]+)\/respond$/.exec(path) : null;
+  if (!create && !mine && !forAthlete && !act && !repList && !decide && !invites && !respond) return null;
+
+  const user = await getUserBySessionToken(bearer(req));
+  if (!user) return send(req, 401, { ok: false, code: "unauthenticated", message: "Sign in to continue." });
+  const meta = requestMeta(req);
+  const id = (m: RegExpExecArray | null) => decodeURIComponent(m?.[1] ?? "").slice(0, 100);
+  try {
+    if (create) {
+      const parsed = z.object({
+        athleteId: z.string().min(1).max(100),
+        scholarshipId: z.string().max(100).optional(),
+        name: z.string().max(200).optional(),
+        sport: z.string().max(100).optional(),
+        coverage: z.string().max(300).optional(),
+        details: z.string().max(3000).optional(),
+        reason: z.string().max(3000),
+      }).safeParse(await readJson(req));
+      if (!parsed.success) return send(req, 400, { ok: false, code: "validation", message: "Please check the proposal and try again." });
+      return send(req, 201, { ok: true, proposal: await createProposal(user, parsed.data, meta) });
+    }
+    if (mine) return send(req, 200, { ok: true, ...(await listCoachProposals(user)) });
+    if (forAthlete) return send(req, 200, { ok: true, proposal: await liveProposalFor(user, id(forAthlete)) });
+    if (act) {
+      if (act[2] === "cancel") return send(req, 200, { ok: true, ...(await cancelProposal(user, id(act), meta)) });
+      const body = (await readJson(req).catch(() => ({}))) as { message?: unknown };
+      return send(req, 200, { ok: true, proposal: await sendProposal(user, id(act), body?.message, meta) });
+    }
+    if (repList) {
+      const st = new URL(req.url).searchParams.get("status") ?? undefined;
+      const ok = ["pending", "approved", "declined", "sent", "accepted", "athlete_declined", "cancelled", "expired", "all"];
+      return send(req, 200, { ok: true, ...(await listRepProposals(user, st && ok.includes(st) ? (st as ProposalStatus | "all") : undefined)) });
+    }
+    if (decide) {
+      const parsed = z.object({ decision: z.enum(["approve", "decline"]), note: z.string().max(1000).optional(), coverage: z.string().max(300).optional() }).safeParse(await readJson(req));
+      if (!parsed.success) return send(req, 400, { ok: false, code: "validation", message: 'Send { decision: "approve" | "decline" }.' });
+      const { decision, ...rest } = parsed.data;
+      return send(req, 200, { ok: true, proposal: await decideProposal(user, id(decide), decision, rest, meta) });
+    }
+    if (invites) return send(req, 200, { ok: true, ...(await listInvitations(user)) });
+    const parsed = z.object({ decision: z.enum(["accept", "decline"]) }).safeParse(await readJson(req));
+    if (!parsed.success) return send(req, 400, { ok: false, code: "validation", message: 'Send { decision: "accept" | "decline" }.' });
+    return send(req, 200, { ok: true, ...(await respondToInvitation(user, id(respond), parsed.data.decision, meta)) });
+  } catch (err) {
+    if (err instanceof ScholarshipError || err instanceof RepDashboardError) return send(req, err.httpStatus, { ok: false, code: err.code, message: err.message });
+    if (err instanceof ConnectionError) return send(req, err.httpStatus, { ok: false, code: err.code, message: err.message });
+    throw err;
+  }
+}
+
 /** Returns null when the path is not a notifications route, so the caller can keep matching. */
 async function handleNotifications(req: Request, path: string): Promise<Response | null> {
   const one = /^\/api\/notifications\/([^/]+)\/read$/.exec(path);
@@ -1563,6 +1635,8 @@ export async function handle(req: Request): Promise<Response> {
     if (selfService) return selfService;
     const scholarships = await handleScholarships(req, path);
     if (scholarships) return scholarships;
+    const proposals = await handleProposals(req, path);
+    if (proposals) return proposals;
     const notifications = await handleNotifications(req, path);
     if (notifications) return notifications;
     const search = await handleGlobalSearch(req, path);

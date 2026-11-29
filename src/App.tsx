@@ -19,6 +19,8 @@ import SessionReviews from "@/pages/SessionReviews";
 import CoachApplications from "@/pages/CoachApplications";
 import MyUniversity from "@/pages/MyUniversity";
 import CoachProfilePage from "@/pages/CoachProfile";
+import CoachProposalsPage from "@/pages/CoachProposals";
+import RepProposalsPage from "@/pages/RepProposals";
 import CoachSettingsPage from "@/pages/CoachSettings";
 import RepDashboard from "@/pages/RepDashboard";
 import RepCoaches from "@/pages/RepCoaches";
@@ -58,6 +60,8 @@ const PROTECTED: { path: string; component: ComponentType }[] = [
   { path: "/coach/applications", component: CoachApplications },
   { path: "/coach/university", component: MyUniversity },
   { path: "/coach/profile", component: CoachProfilePage },
+  { path: "/coach/proposals", component: CoachProposalsPage },
+  { path: "/rep/proposals", component: RepProposalsPage },
   { path: "/coach/settings", component: CoachSettingsPage },
   { path: "/rep/dashboard", component: RepDashboard },
   { path: "/rep/coaches", component: RepCoaches },

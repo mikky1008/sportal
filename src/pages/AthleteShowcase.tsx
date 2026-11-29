@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { toast } from "sonner";
-import { ArrowLeft, Bookmark, BookmarkCheck, Ruler, School, Send } from "lucide-react";
+import { ArrowLeft, Bookmark, BookmarkCheck, GraduationCap, Ruler, School, Send } from "lucide-react";
 import { Link } from "@/router-compat";
 import { useAuth } from "@/auth/AuthContext";
 import { Page } from "@/components/Page";
@@ -11,6 +11,9 @@ import { fetchAthlete, postInquiry, setWatched, type AthleteDetail } from "@/lib
 import { TRUST_NOTE } from "@/lib/verification";
 import { Card, Pill, StatTile, btn } from "@/components/common";
 import { AthleteAvatar, InquiryModal } from "@/components/recruiting";
+import { ProposalModal } from "@/components/proposal-modal";
+import { StatusPill } from "@/components/proposal-parts";
+import { fetchLiveProposal, type Proposal } from "@/lib/proposalsApi";
 
 function AthleteShowcase({ detail, onChange }: { detail: AthleteDetail; onChange: (d: AthleteDetail) => void }) {
   const { profile: coach } = useCoachProfile();
@@ -18,6 +21,17 @@ function AthleteShowcase({ detail, onChange }: { detail: AthleteDetail; onChange
   const canAct = !own && !applicant;
   const [modal, setModal] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A coach can recommend this student to their own school for a scholarship (the school's representative approves first).
+  const { user } = useAuth();
+  const isCoach = !!user?.roles.includes("coach");
+  const [proposeOpen, setProposeOpen] = useState(false);
+  const [live, setLive] = useState<Proposal | null>(null);
+  useEffect(() => {
+    if (!isCoach || !canAct) return;
+    let on = true;
+    void fetchLiveProposal(a.id).then((r) => { if (on && r.ok) setLive(r.data.proposal); });
+    return () => { on = false; };
+  }, [isCoach, canAct, a.id]);
   const rank = a.rank > 0 ? a.rank : undefined;
 
   const toggleWatch = async () => {
@@ -61,6 +75,11 @@ function AthleteShowcase({ detail, onChange }: { detail: AthleteDetail; onChange
               {watched ? <BookmarkCheck className="h-4 w-4" /> : <Bookmark className="h-4 w-4" />}
               {watched ? "On watchlist" : "Save to watchlist"}
             </button>
+            {isCoach && (live ? (
+              <Link to="/coach/proposals" className={btn.secondary}><GraduationCap className="h-4 w-4" /> <StatusPill status={live.status} /></Link>
+            ) : (
+              <button onClick={() => setProposeOpen(true)} className={btn.secondary}><GraduationCap className="h-4 w-4" /> Recommend for scholarship</button>
+            ))}
             {inquiry ? (
               inquiry.status === "Accepted" ? (
                 <Link to="/recruiting" search={{ tab: "messages", thread: inquiry.id }} className={btn.secondary}><Send className="h-4 w-4" /> Open conversation</Link>
@@ -129,6 +148,10 @@ function AthleteShowcase({ detail, onChange }: { detail: AthleteDetail; onChange
         </p>
       )}
 
+      {canAct && isCoach && (
+        <ProposalModal open={proposeOpen} onClose={() => setProposeOpen(false)} athleteId={a.id} athleteName={`${a.firstName} ${a.lastName}`.trim()}
+          school={coach.organizationName} onCreated={(p) => { setLive(p); setProposeOpen(false); toast.success("Sent to your school for review", { description: "You can send it to the student once the representative approves it." }); }} />
+      )}
       {canAct && <InquiryModal athlete={a} open={modal} busy={busy} defaultOrganization={coach.organizationName} onClose={() => setModal(false)} onSend={(m, o) => void sendInquiry(m, o)} />}
     </div>
   );

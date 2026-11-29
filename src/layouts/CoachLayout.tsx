@@ -4,7 +4,7 @@ import { IonContent, IonPage } from "@ionic/react";
 import { toast } from "sonner";
 import {
   Building2, ClipboardList, Compass, Handshake, LayoutDashboard, LogOut, MessageSquare, User, UserCheck, Users,
-  type LucideIcon, ClipboardCheck, UserPlus } from "lucide-react";
+  type LucideIcon, ClipboardCheck, UserPlus, GraduationCap } from "lucide-react";
 import { Link } from "@/router-compat";
 import { useAuth } from "@/auth/AuthContext";
 import { listNotifications, markNotificationRead, safeInternalPath, useUnreadCount, type NotificationView } from "@/lib/notificationsApi";
@@ -41,6 +41,7 @@ const MAIN_NAV: NavEntry[] = [
 ];
 
 const MORE_NAV: NavEntry[] = [
+  { label: "Scholarship Proposals", icon: GraduationCap, to: "/coach/proposals" },
   { label: "Session Reviews", icon: ClipboardCheck, to: "/coach/reviews" },
   { label: "Training Plans", icon: ClipboardList, to: "/coach/training-plans/new", activePrefix: "/coach/training-plans" },
   { label: "Affiliation Requests", icon: UserCheck },

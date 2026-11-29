@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { PageHeader, btn } from "@/components/common";
 import { Modal, ScholarshipCard } from "@/components/listings";
 import { Page } from "@/components/Page";
+import { Invitations } from "@/components/invitations";
 import { useAuth } from "@/auth/AuthContext";
 import { sports } from "@/data/mock";
 import {
@@ -266,6 +267,8 @@ export default function ScholarshipsPage() {
         subtitle="Apply with your showcase profile. Universities decide who receives each scholarship."
         action={canPost ? <button className={btn.primary} onClick={() => setPosting(true)}>Post a scholarship</button> : undefined}
       />
+
+      {canApply && <Invitations onChanged={() => void load()} />}
 
       {sports_.length > 1 && (
         <div className="mb-5 flex gap-2 overflow-x-auto pb-1">

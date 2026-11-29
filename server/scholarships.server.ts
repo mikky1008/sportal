@@ -4,7 +4,10 @@
 //
 // Who may do what:
 //  - Anyone signed in can browse open scholarships.
-//  - Only a university representative (or an admin) can post one, and can only change their own.
+//  - Only a university representative (or an admin) can post one. Any active representative of the same school
+//    can change it, close it and review its applicants (the poster is not a single point of failure).
+//  - A scholarship whose school has no active representative (and whose poster is inactive) is hidden and cannot be applied to.
+//  - A school can have at most MAX_OPEN_SCHOLARSHIPS open at once.
 //  - Only a student-athlete can apply, once per scholarship, and only while it is open and before
 //    its deadline. Withdrawing keeps the row. Applying and withdrawing notify the poster.
 
@@ -104,10 +107,37 @@ function clean(input: ScholarshipInput, unchangedDeadline?: string): Scholarship
   return { ...input, name, sport: input.sport.trim(), coverage: input.coverage.trim().slice(0, 120), eligibility };
 }
 
+/**
+ * Scholarships belong to the SCHOOL, not to one person. A scholarship is "mine" when I posted it, or when I
+ * am an active representative of the school it was posted for (any rep of the school can manage it, so it is
+ * never orphaned when the rep who posted it leaves). Alias `s` = the scholarships row.
+ */
+const MINE = (db: Db, userId: string) => db`(
+  (s.posted_by IS NOT NULL AND s.posted_by = ${userId})
+  OR EXISTS (
+    SELECT 1 FROM university_representative_profiles me
+    WHERE me.user_id = ${userId} AND lower(btrim(me.university_name)) = lower(btrim(s.university))))`;
+
+/**
+ * A scholarship is live (listed, open to applications) while someone can answer applicants: the account that
+ * posted it is active, or an active representative of the same school exists. Otherwise it is hidden and
+ * cannot be applied to, so athletes never apply to a scholarship nobody will read. It comes back by itself
+ * when a representative is active again.
+ */
+const LIVE = (db: Db) => db`(
+  EXISTS (SELECT 1 FROM users pu WHERE pu.id = s.posted_by AND pu.is_active = TRUE AND pu.deleted_at IS NULL)
+  OR EXISTS (
+    SELECT 1 FROM university_representative_profiles rp
+    JOIN users ru ON ru.id = rp.user_id AND ru.is_active = TRUE AND ru.deleted_at IS NULL
+    WHERE lower(btrim(rp.university_name)) = lower(btrim(s.university))))`;
+
+/** Most scholarships a school can have open at once. */
+export const MAX_OPEN_SCHOLARSHIPS = 20;
+
 const SELECT = (db: Db, viewerId: string) => db`
   SELECT s.id, s.university, s.name, s.sport, s.coverage, s.details, s.eligibility,
          to_char(s.deadline, 'YYYY-MM-DD') AS deadline, s.is_open,
-         (s.posted_by IS NOT NULL AND s.posted_by = ${viewerId}) AS posted_by_me,
+         (${MINE(db, viewerId)}) AS posted_by_me,
          a.id AS app_id, a.status AS app_status
   FROM scholarships s
   LEFT JOIN scholarship_applications a ON a.scholarship_id = s.id AND a.athlete_id = ${viewerId}`;
@@ -126,8 +156,8 @@ export async function listScholarships(
       opts.includeClosed
         ? hasRole(user, ADMIN_ROLE)
           ? db``
-          : db`AND ((s.is_open = TRUE AND s.deadline >= CURRENT_DATE) OR s.posted_by = ${user.id})` // your own closed ones too
-        : db`AND s.is_open = TRUE AND s.deadline >= CURRENT_DATE`
+          : db`AND (((s.is_open = TRUE AND s.deadline >= CURRENT_DATE) AND ${LIVE(db)}) OR ${MINE(db, user.id)})` // your school's closed ones too
+        : hasRole(user, ADMIN_ROLE) ? db`AND s.is_open = TRUE AND s.deadline >= CURRENT_DATE` : db`AND s.is_open = TRUE AND s.deadline >= CURRENT_DATE AND ${LIVE(db)}`
     }
     ${sport ? db`AND lower(s.sport) = lower(${sport})` : db``}
     ${q ? db`AND (s.name ILIKE ${`%${likeLiteral(q)}%`} OR s.university ILIKE ${`%${likeLiteral(q)}%`})` : db``}`;
@@ -150,6 +180,12 @@ export async function createScholarship(user: PublicUser, input: ScholarshipInpu
   }
   if (!university || university.length < 2) throw new ScholarshipError(400, "validation", "University is required.");
 
+  const [open] = await db<{ n: number }[]>`
+    SELECT count(*)::int AS n FROM scholarships s
+    WHERE lower(btrim(s.university)) = lower(btrim(${university})) AND s.is_open = TRUE AND s.deadline >= CURRENT_DATE`;
+  if ((open?.n ?? 0) >= MAX_OPEN_SCHOLARSHIPS)
+    throw new ScholarshipError(409, "too_many_open", `${university} already has ${MAX_OPEN_SCHOLARSHIPS} open scholarships. Close one before posting another.`);
+
   const id = randomUUID();
   const now = new Date();
   await db`
@@ -166,12 +202,26 @@ export async function setScholarshipOpen(user: PublicUser, id: string, open: boo
   const db = dbArg ?? (await getDb());
   const admin = hasRole(user, ADMIN_ROLE);
   const updated = await db`
-    UPDATE scholarships SET is_open = ${open}, updated_at = ${new Date()}
-    WHERE id = ${id} AND (${admin} OR posted_by = ${user.id}) RETURNING id`;
+    UPDATE scholarships s SET is_open = ${open}, updated_at = ${new Date()}
+    WHERE s.id = ${id} AND (${admin} OR ${MINE(db, user.id)}) RETURNING s.id`;
   if (!updated.length) throw new ScholarshipError(404, "not_found", "Scholarship not found.");
   await audit(open ? "scholarship.opened" : "scholarship.closed", { userId: user.id, ...meta, detail: { scholarshipId: id } }, db);
   const [row] = await db<Row[]>`${SELECT(db, user.id)} WHERE s.id = ${id}`;
   return toView(row as Row);
+}
+
+/** Who answers applicants for a scholarship: its poster if active, otherwise the school's active representatives. */
+async function scholarshipHandlers(db: Db, scholarshipId: string): Promise<string[]> {
+  const poster = await db<{ id: string }[]>`
+    SELECT pu.id FROM scholarships s JOIN users pu ON pu.id = s.posted_by AND pu.is_active = TRUE AND pu.deleted_at IS NULL
+    WHERE s.id = ${scholarshipId}`;
+  if (poster.length) return poster.map((r) => r.id);
+  const reps = await db<{ id: string }[]>`
+    SELECT ru.id FROM scholarships s
+    JOIN university_representative_profiles rp ON lower(btrim(rp.university_name)) = lower(btrim(s.university))
+    JOIN users ru ON ru.id = rp.user_id AND ru.is_active = TRUE AND ru.deleted_at IS NULL
+    WHERE s.id = ${scholarshipId}`;
+  return reps.map((r) => r.id);
 }
 
 export async function applyToScholarship(user: PublicUser, scholarshipId: string, meta: Partial<RequestMeta> = {}, dbArg?: Db): Promise<{ id: string; status: ApplicationStatus }> {
@@ -179,7 +229,7 @@ export async function applyToScholarship(user: PublicUser, scholarshipId: string
   const db = dbArg ?? (await getDb());
 
   const [s] = await db<{ id: string; name: string; posted_by: string | null; open: boolean }[]>`
-    SELECT id, name, posted_by, (is_open AND deadline >= CURRENT_DATE) AS open FROM scholarships WHERE id = ${scholarshipId}`;
+    SELECT s.id, s.name, s.posted_by, (s.is_open AND s.deadline >= CURRENT_DATE AND ${LIVE(db)}) AS open FROM scholarships s WHERE s.id = ${scholarshipId}`;
   if (!s) throw new ScholarshipError(404, "not_found", "Scholarship not found.");
   if (!s.open) throw new ScholarshipError(409, "closed", "This scholarship is no longer accepting applications.");
 
@@ -204,8 +254,9 @@ export async function applyToScholarship(user: PublicUser, scholarshipId: string
 
   await audit("scholarship.applied", { userId: user.id, ...meta, detail: { scholarshipId } }, db);
   await notify(user.id, { category: "application", title: "Application received", message: `Your application to ${s.name} was submitted.`, link: "/scholarships" }, db);
-  if (s.posted_by)
-    await notify(s.posted_by, { category: "application", title: "New applicant", message: `${user.displayName} applied to ${s.name}.`, link: `/scholarships?highlight=${encodeURIComponent(scholarshipId)}` }, db);
+  // The poster hears about it; if the poster's account is inactive, the school's active representatives do.
+  for (const rid of await scholarshipHandlers(db, scholarshipId))
+    await notify(rid, { category: "application", title: "New applicant", message: `${user.displayName} applied to ${s.name}.`, link: `/scholarships?highlight=${encodeURIComponent(scholarshipId)}` }, db);
   return app;
 }
 
@@ -239,7 +290,7 @@ export async function listMyApplications(user: PublicUser, limit: number, offset
 export async function listUniversities(dbArg?: Db): Promise<string[]> {
   const db = dbArg ?? (await getDb());
   const rows = await db<{ university: string }[]>`
-    SELECT DISTINCT university FROM scholarships WHERE is_open = TRUE AND deadline >= CURRENT_DATE ORDER BY university`;
+    SELECT DISTINCT s.university FROM scholarships s WHERE s.is_open = TRUE AND s.deadline >= CURRENT_DATE AND ${LIVE(db)} ORDER BY s.university`;
   return rows.map((r) => r.university);
 }
 
@@ -257,7 +308,7 @@ export interface ApplicantView {
 async function ownedScholarship(db: Db, user: PublicUser, scholarshipId: string): Promise<{ id: string; name: string }> {
   const admin = hasRole(user, ADMIN_ROLE);
   const [s] = await db<{ id: string; name: string }[]>`
-    SELECT id, name FROM scholarships WHERE id = ${scholarshipId} AND (${admin} OR posted_by = ${user.id})`;
+    SELECT s.id, s.name FROM scholarships s WHERE s.id = ${scholarshipId} AND (${admin} OR ${MINE(db, user.id)})`;
   if (!s) throw new ScholarshipError(404, "not_found", "Scholarship not found.");
   return s;
 }
@@ -305,7 +356,7 @@ export async function setApplicationStatus(
   const [a] = await db<{ id: string; status: ApplicationStatus; athlete_id: string; scholarship_id: string; name: string }[]>`
     SELECT a.id, a.status, a.athlete_id, a.scholarship_id, s.name
     FROM scholarship_applications a JOIN scholarships s ON s.id = a.scholarship_id
-    WHERE a.id = ${applicationId} AND (${admin} OR s.posted_by = ${user.id})`;
+    WHERE a.id = ${applicationId} AND (${admin} OR ${MINE(db, user.id)})`;
   if (!a) throw new ScholarshipError(404, "not_found", "Application not found.");
   if (a.status === "withdrawn") throw new ScholarshipError(409, "withdrawn", "The athlete withdrew this application.");
   if (a.status === status) return status; // nothing changed, so nobody is notified twice

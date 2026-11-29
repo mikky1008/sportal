@@ -22,6 +22,7 @@ import { audit, type PublicUser, type RequestMeta } from "./auth.server.ts";
 import { ConnectionError, PAGE_DEFAULT, PAGE_MAX } from "./connections.server.ts";
 import { notify } from "./notifications.server.ts";
 import { requireAdmin } from "./admin.server.ts";
+import { closeCoachAccess } from "./admin-users.server.ts";
 
 export const CONTENT_TYPES = ["athlete_profile", "video", "photo", "coach_conduct"] as const;
 export type ContentType = (typeof CONTENT_TYPES)[number];
@@ -371,6 +372,7 @@ export async function resolveReport(
       if (rows.length) {
         await tx`DELETE FROM sessions WHERE user_id = ${target}`;
         // Same event User Management writes, so the account's history there shows why.
+        await closeCoachAccess(tx, target, ts);
         await audit("admin.user_suspended", { userId: target, ...meta, detail: { by: actor.id, reason: `Moderation: report ${id}`, reportId: id } }, tx);
         effects.push("Account suspended");
       } else effects.push("The account was already suspended");

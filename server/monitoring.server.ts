@@ -53,6 +53,14 @@ const EVENTS: Record<string, ActivityCategory> = {
   "scholarship.withdrawn": "platform",
   "scholarship.application_status": "platform",
   "practice_session.verified": "platform",
+  "recruiting.conversation_ended": "platform",
+  "scholarship_proposal.created": "platform",
+  "scholarship_proposal.approved": "platform",
+  "scholarship_proposal.declined": "platform",
+  "scholarship_proposal.sent": "platform",
+  "scholarship_proposal.cancelled": "platform",
+  "scholarship_invitation.accepted": "platform",
+  "scholarship_invitation.declined": "platform",
 
   "report.submitted": "moderation",
   "report.investigating": "moderation",
@@ -110,12 +118,12 @@ const ROLE_LABEL: Record<string, string> = {
   coach: "coach",
   university_representative: "school representative",
 };
-const TYPE_LABEL: Record<string, string> = { athlete_profile: "profile", video: "highlight video", photo: "profile photo" };
+const TYPE_LABEL: Record<string, string> = { athlete_profile: "profile", video: "highlight video", photo: "profile photo", coach_conduct: "conduct" };
 const REASON_LABEL: Record<string, string> = {
   inappropriate: "inappropriate content", impersonation: "impersonation", harassment: "harassment",
   spam: "spam", false_information: "false information", other: "another reason",
 };
-const ACTION_LABEL: Record<string, string> = { remove_content: "removed content", warn_user: "warned the athlete", suspend_account: "suspended the account" };
+const ACTION_LABEL: Record<string, string> = { remove_content: "removed content", warn_user: "sent a warning", suspend_account: "suspended the account" };
 
 const parse = (detail: string | null): Record<string, unknown> => {
   if (!detail) return {};
@@ -140,7 +148,7 @@ async function namesFor(ids: string[]): Promise<Map<string, string>> {
 
 function describe(event: string, d: Record<string, unknown>, names: Map<string, string>): string {
   const by = names.get(str(d["by"], 64)) ?? "an administrator";
-  const target = names.get(str(d["targetUserId"], 64)) ?? "an athlete";
+  const target = names.get(str(d["targetUserId"], 64)) ?? "a user";
   switch (event) {
     case "login.success": return "Signed in";
     case "admin.login.success": return "Signed in to the admin console";
@@ -185,6 +193,14 @@ function describe(event: string, d: Record<string, unknown>, names: Map<string, 
     case "scholarship.withdrawn": return "Withdrew a scholarship application";
     case "scholarship.application_status": return "Updated a scholarship application";
     case "practice_session.verified": return "Verified a practice session";
+    case "recruiting.conversation_ended": return "Ended a conversation with a coach";
+    case "scholarship_proposal.created": return "Proposed a scholarship for an athlete";
+    case "scholarship_proposal.approved": return "Approved a scholarship proposal";
+    case "scholarship_proposal.declined": return "Declined a scholarship proposal";
+    case "scholarship_proposal.sent": return "Sent an approved scholarship to an athlete";
+    case "scholarship_proposal.cancelled": return "Cancelled a scholarship proposal";
+    case "scholarship_invitation.accepted": return "Accepted a scholarship invitation";
+    case "scholarship_invitation.declined": return "Declined a scholarship invitation";
     case "report.submitted":
       return `Reported ${target}'s ${TYPE_LABEL[str(d["contentType"], 30)] ?? "content"} for ${REASON_LABEL[str(d["reason"], 30)] ?? "review"}`;
     case "report.investigating": return `Started investigating a report about ${target}`;

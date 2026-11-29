@@ -19,6 +19,23 @@ import { getDb, type Db } from "./db.server.ts";
 import { audit, type PublicUser, type RequestMeta } from "./auth.server.ts";
 import { ConnectionError } from "./connections.server.ts";
 import { requireAdmin } from "./admin.server.ts";
+import { notify } from "./notifications.server.ts";
+
+/**
+ * A suspended coach keeps no access to athletes: connections end, recruiting conversations close and proposals
+ * that haven't reached the athlete yet are cancelled. Returns the athletes whose connection ended (to tell them).
+ * Used by User Management and by report moderation, so both suspend the same way.
+ */
+export async function closeCoachAccess(tx: Db, coachId: string, ts: Date): Promise<string[]> {
+  const [isCoach] = await tx`SELECT 1 FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ${coachId} AND r.name IN ('coach', 'verified_coach') LIMIT 1`;
+  if (!isCoach) return [];
+  const ended = await tx<{ athlete_id: string }[]>`
+    UPDATE coach_athlete_connections SET status = 'disconnected', updated_at = ${ts}
+    WHERE coach_id = ${coachId} AND status IN ('pending', 'accepted') RETURNING athlete_id`;
+  await tx`UPDATE recruitment_inquiries SET status = 'declined', updated_at = ${ts} WHERE coach_id = ${coachId} AND status IN ('awaiting', 'replied', 'accepted')`;
+  await tx`UPDATE scholarship_proposals SET status = 'cancelled', updated_at = ${ts} WHERE coach_id = ${coachId} AND status IN ('pending', 'approved')`;
+  return ended.map((r) => r.athlete_id);
+}
 
 export type UserStatus = "active" | "pending" | "suspended" | "rejected";
 export type DirectoryRole = "student_athlete" | "coach" | "university_representative";
@@ -221,6 +238,7 @@ async function setSuspended(
     if (reason.length > REASON_MAX) throw new ConnectionError(400, "validation", `The reason can be up to ${REASON_MAX} characters.`);
   }
 
+  let endedAthletes: string[] = [];
   await db.begin(async (tx) => {
     // Lock the row so two administrators (or a double click) cannot race.
     const [locked] = await tx<{ is_active: boolean }[]>`
@@ -237,7 +255,10 @@ async function setSuspended(
     if (!suspend && locked.is_active) throw new ConnectionError(409, "not_suspended", "This account isn't suspended.");
 
     await tx`UPDATE users SET is_active = ${!suspend}, updated_at = ${new Date()} WHERE id = ${id}`;
-    if (suspend) await tx`DELETE FROM sessions WHERE user_id = ${id}`; // signed out everywhere, right now
+    if (suspend) {
+      await tx`DELETE FROM sessions WHERE user_id = ${id}`; // signed out everywhere, right now
+      endedAthletes = await closeCoachAccess(tx as unknown as Db, id, new Date());
+    }
     await audit(
       suspend ? "admin.user_suspended" : "admin.user_reactivated",
       { userId: id, ...meta, detail: { by: actor.id, ...(reason ? { reason } : {}) } },
@@ -247,6 +268,8 @@ async function setSuspended(
   // A school left without any active representative (or getting one back) is told to its waiting coaches.
   // This never blocks the suspension itself.
   try {
+    for (const athleteId of endedAthletes)
+      await notify(athleteId, { category: "connection", title: "Connection ended", message: "A coach you were connected with is no longer available on Sportal, so the connection was ended." }, db);
     if (suspend) await notifyCoachesSchoolLostRep(db, id);
     else await notifyCoachesSchoolHasRep(db, id);
   } catch { /* the account change is already saved */ }
